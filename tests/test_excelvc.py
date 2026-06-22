@@ -36,6 +36,10 @@ class ExcelVCTest(unittest.TestCase):
             self.assert_ok(result)
             self.assertTrue((cwd / ".excelvc" / "HEAD").exists())
 
+            result = self.run_cli(cwd, "init")
+            self.assert_ok(result)
+            self.assertIn("already exists", result.stdout)
+
             result = self.run_cli(cwd, "add", "items.csv", "other.csv")
             self.assert_ok(result)
             self.assertIn("added: items.csv", result.stdout)
@@ -63,9 +67,19 @@ class ExcelVCTest(unittest.TestCase):
             self.assert_ok(result)
             self.assertIn("diff --excelvc a/items.csv b/items.csv", result.stdout)
 
+            self.assert_ok(self.run_cli(cwd, "add", "items.csv"))
+            result = self.run_cli(cwd, "diff", "--cached")
+            self.assert_ok(result)
+            self.assertIn("- row 2 col 3", result.stdout)
+            self.assertIn("+ row 2 col 3", result.stdout)
+
             result = self.run_cli(cwd, "log", "--oneline")
             self.assert_ok(result)
             self.assertIn("initial", result.stdout)
+
+            result = self.run_cli(cwd, "reflog")
+            self.assert_ok(result)
+            self.assertIn("commit: initial", result.stdout)
 
     def test_diff_supports_parent_revision_syntax(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
