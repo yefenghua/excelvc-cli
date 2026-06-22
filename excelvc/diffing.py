@@ -17,7 +17,13 @@ def _load_snapshots(store: ObjectStore, entries: dict[str, dict]) -> dict[str, d
     }
 
 
-def diff_cached(repo: Repo, *, sheet: str | None = None, paths: set[str] | None = None) -> list[FileDiff]:
+def diff_cached(
+    repo: Repo,
+    *,
+    sheet: str | None = None,
+    paths: set[str] | None = None,
+    mode: str = "cell",
+) -> list[FileDiff]:
     store = ObjectStore(repo)
     head_entries = store.commit_tree_entries(repo.read_head_commit())
     index_entries = index_tree_entries(Index.load(repo))
@@ -28,10 +34,18 @@ def diff_cached(repo: Repo, *, sheet: str | None = None, paths: set[str] | None 
         _load_snapshots(store, index_entries),
         sheet_filter=sheet,
         path_filter=paths,
+        mode=mode,
+        table_keys=repo.config().get("table_keys", {}),
     )
 
 
-def diff_working(repo: Repo, *, sheet: str | None = None, paths: set[str] | None = None) -> list[FileDiff]:
+def diff_working(
+    repo: Repo,
+    *,
+    sheet: str | None = None,
+    paths: set[str] | None = None,
+    mode: str = "cell",
+) -> list[FileDiff]:
     store = ObjectStore(repo)
     index_entries = index_tree_entries(Index.load(repo))
     working_entries: dict[str, dict] = {}
@@ -52,6 +66,8 @@ def diff_working(repo: Repo, *, sheet: str | None = None, paths: set[str] | None
         _load_snapshots(store, working_entries),
         sheet_filter=sheet,
         path_filter=paths,
+        mode=mode,
+        table_keys=repo.config().get("table_keys", {}),
     )
 
 
@@ -62,6 +78,7 @@ def diff_commits(
     *,
     sheet: str | None = None,
     paths: set[str] | None = None,
+    mode: str = "cell",
 ) -> list[FileDiff]:
     store = ObjectStore(repo)
     old_id = store.resolve_commit(commit_a)
@@ -75,5 +92,6 @@ def diff_commits(
         _load_snapshots(store, new_entries),
         sheet_filter=sheet,
         path_filter=paths,
+        mode=mode,
+        table_keys=repo.config().get("table_keys", {}),
     )
-

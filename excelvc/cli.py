@@ -15,6 +15,7 @@ from .commands import (
     config_get,
     config_list,
     config_set,
+    config_table_key,
     grep_snapshots,
     ls_files,
     mv_path,
@@ -164,6 +165,7 @@ def diff(
     commit_b: Optional[str] = typer.Argument(None),
     cached: bool = typer.Option(False, "--cached", help="Compare HEAD and index."),
     sheet: Optional[str] = typer.Option(None, "--sheet", help="Limit workbook diff to one sheet."),
+    mode: str = typer.Option("cell", "--mode", help="Diff mode: cell or table."),
 ) -> None:
     repo = _repo()
     extra_paths = [arg for arg in ctx.args if arg != "--"]
@@ -172,11 +174,11 @@ def diff(
         commit_a = None
     path_filter = set(extra_paths) if extra_paths else None
     if cached:
-        diffs = diff_cached(repo, sheet=sheet, paths=path_filter)
+        diffs = diff_cached(repo, sheet=sheet, paths=path_filter, mode=mode)
     elif commit_a and commit_b:
-        diffs = diff_commits(repo, commit_a, commit_b, sheet=sheet, paths=path_filter)
+        diffs = diff_commits(repo, commit_a, commit_b, sheet=sheet, paths=path_filter, mode=mode)
     else:
-        diffs = diff_working(repo, sheet=sheet, paths=path_filter)
+        diffs = diff_working(repo, sheet=sheet, paths=path_filter, mode=mode)
     rendered = render_file_diffs(diffs)
     if rendered:
         console.print(rendered)
@@ -204,8 +206,9 @@ def reset(
     console.print(f"HEAD is now at {_short(commit_id)}")
 
 
-@app.command("config")
+@app.command("config", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
 def config_cmd(
+    ctx: typer.Context,
     action: Optional[str] = typer.Argument(None, help="get, set, or omitted with --list."),
     key: Optional[str] = typer.Argument(None),
     value: Optional[str] = typer.Argument(None),
@@ -223,7 +226,13 @@ def config_cmd(
         if action == "set" and key and value is not None:
             config_set(repo, key, value)
             return
-        raise RepoError("usage: excelvc config --list | config get <key> | config set <key> <value>")
+        if action == "table-key" and key and value is not None:
+            columns = list(ctx.args)
+            if not columns:
+                raise RepoError("usage: excelvc config table-key <path> <sheet> <column> [column...]")
+            config_table_key(repo, key, value, columns)
+            return
+        raise RepoError("usage: excelvc config --list | config get <key> | config set <key> <value> | config table-key <path> <sheet> <column>...")
     except Exception as exc:
         _fail(exc)
 

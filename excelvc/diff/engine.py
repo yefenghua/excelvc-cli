@@ -19,6 +19,8 @@ def diff_trees(
     *,
     sheet_filter: str | None = None,
     path_filter: set[str] | None = None,
+    mode: str = "cell",
+    table_keys: dict | None = None,
 ) -> list[FileDiff]:
     result: list[FileDiff] = []
     for path in sorted(set(old_entries) | set(new_entries)):
@@ -39,13 +41,32 @@ def diff_trees(
             continue
         old_snapshot = old_snapshots[path]
         new_snapshot = new_snapshots[path]
-        lines = diff_snapshots(old_snapshot, new_snapshot, sheet_filter=sheet_filter)
+        lines = diff_snapshots(
+            old_snapshot,
+            new_snapshot,
+            sheet_filter=sheet_filter,
+            mode=mode,
+            table_keys=table_keys or {},
+            path=path,
+        )
         if lines:
             result.append(FileDiff(path, "modified", lines))
     return result
 
 
-def diff_snapshots(old: dict, new: dict, *, sheet_filter: str | None = None) -> list[str]:
+def diff_snapshots(
+    old: dict,
+    new: dict,
+    *,
+    sheet_filter: str | None = None,
+    mode: str = "cell",
+    table_keys: dict | None = None,
+    path: str = "",
+) -> list[str]:
+    if mode == "table":
+        table_lines = _diff_table(old, new, path=path, table_keys=table_keys or {}, sheet_filter=sheet_filter)
+        if table_lines:
+            return table_lines
     if old.get("format") == "csv" or old.get("type") == "csv_snapshot":
         return _diff_csv(old, new)
     return _diff_workbook(old, new, sheet_filter=sheet_filter)
@@ -178,3 +199,112 @@ def _diff_csv(old: dict, new: dict) -> list[str]:
                 lines.append(f"+ {coord}\t{new_value}")
     return lines if len(lines) > 1 else []
 
+
+def _key_columns(headers: list[str], configured: list[str] | None) -> list[int]:
+    if configured:
+        columns = []
+        for key in configured:
+            if key not in headers:
+                return []
+            columns.append(headers.index(key))
+        return columns
+    return [0] if headers else []
+
+
+def _row_key(row: list, columns: list[int]) -> str:
+    return "|".join(str(row[index]) if index < len(row) else "" for index in columns)
+
+
+def _diff_table_rows(
+    title: str,
+    old_rows: list[list],
+    new_rows: list[list],
+    configured_keys: list[str] | None,
+) -> list[str]:
+    if not old_rows or not new_rows:
+        return []
+    headers = [str(value) for value in new_rows[0] or old_rows[0]]
+    key_columns = _key_columns(headers, configured_keys)
+    if not key_columns:
+        return []
+    old_by_key = {_row_key(row, key_columns): row for row in old_rows[1:]}
+    new_by_key = {_row_key(row, key_columns): row for row in new_rows[1:]}
+    key_label = ",".join(headers[index] for index in key_columns)
+    lines = [f"[{title} key={key_label}]"]
+    for key in sorted(set(old_by_key) | set(new_by_key)):
+        old_row = old_by_key.get(key)
+        new_row = new_by_key.get(key)
+        if old_row is None and new_row is not None:
+            lines.append(f"+ {key}")
+            for index, header in enumerate(headers):
+                lines.append(f"+ {header}: {new_row[index] if index < len(new_row) else ''}")
+        elif new_row is None and old_row is not None:
+            lines.append(f"- {key}")
+            for index, header in enumerate(headers):
+                lines.append(f"- {header}: {old_row[index] if index < len(old_row) else ''}")
+        elif old_row is not None and new_row is not None:
+            row_lines: list[str] = []
+            for index, header in enumerate(headers):
+                old_value = old_row[index] if index < len(old_row) else ""
+                new_value = new_row[index] if index < len(new_row) else ""
+                if old_value != new_value:
+                    row_lines.append(f"- {header}: {old_value}")
+                    row_lines.append(f"+ {header}: {new_value}")
+            if row_lines:
+                lines.append(f"~ {key}")
+                lines.extend(row_lines)
+    return lines if len(lines) > 1 else []
+
+
+def _csv_table_keys(table_keys: dict, path: str) -> list[str] | None:
+    return table_keys.get(path, {}).get("__csv__")
+
+
+def _sheet_table_keys(table_keys: dict, path: str, sheet: str) -> list[str] | None:
+    return table_keys.get(path, {}).get(sheet)
+
+
+def _sheet_rows(sheet: dict) -> list[list]:
+    rows: list[list] = []
+    cells = sheet.get("cells", [])
+    max_row = max([cell["row"] for cell in cells], default=0)
+    max_column = max([cell["column"] for cell in cells], default=0)
+    by_coord = {(cell["row"], cell["column"]): cell for cell in cells}
+    for row_index in range(1, max_row + 1):
+        row = []
+        for col_index in range(1, max_column + 1):
+            cell = by_coord.get((row_index, col_index))
+            row.append("" if cell is None else (cell.get("value") if cell.get("value") is not None else cell.get("formula") or ""))
+        rows.append(row)
+    return rows
+
+
+def _diff_table(
+    old: dict,
+    new: dict,
+    *,
+    path: str,
+    table_keys: dict,
+    sheet_filter: str | None,
+) -> list[str]:
+    if old.get("type") == "csv_snapshot":
+        return _diff_table_rows(
+            f"CSV: {path}",
+            old.get("rows", []),
+            new.get("rows", []),
+            _csv_table_keys(table_keys, path),
+        )
+    lines: list[str] = []
+    old_sheets = {sheet["name"]: sheet for sheet in old.get("sheets", [])}
+    new_sheets = {sheet["name"]: sheet for sheet in new.get("sheets", [])}
+    for name in sorted(set(old_sheets) & set(new_sheets)):
+        if sheet_filter and name != sheet_filter:
+            continue
+        sheet_lines = _diff_table_rows(
+            f"Sheet: {name}",
+            _sheet_rows(old_sheets[name]),
+            _sheet_rows(new_sheets[name]),
+            _sheet_table_keys(table_keys, path, name),
+        )
+        lines.extend(sheet_lines)
+    return lines

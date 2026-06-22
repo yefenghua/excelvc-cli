@@ -66,6 +66,15 @@ def config_set(repo: Repo, key: str, value: str) -> None:
     write_json(repo.config_path, config)
 
 
+def config_table_key(repo: Repo, path: str, sheet: str, columns: list[str]) -> None:
+    if not columns:
+        raise RepoError("at least one key column is required")
+    config = repo.config()
+    table_keys = config.setdefault("table_keys", {})
+    table_keys.setdefault(path, {})[sheet] = columns
+    write_json(repo.config_path, config)
+
+
 def switch_to_branch(repo: Repo, branch: str, *, create: bool = False, force: bool = False) -> str | None:
     from .refs import create_branch
 
