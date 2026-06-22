@@ -192,6 +192,10 @@ class ExcelVCTest(unittest.TestCase):
             result = self.run_cli(cwd, "restore", "items.csv")
             self.assert_ok(result)
             self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,12\n")
+            (cwd / "items.csv").write_text("sku,price\nM001,88\n", encoding="utf-8")
+            result = self.run_cli(cwd, "checkout", "--", "items.csv")
+            self.assert_ok(result)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,12\n")
 
             self.assert_ok(self.run_cli(cwd, "mv", "items.csv", "renamed.csv"))
             self.assertTrue((cwd / "renamed.csv").exists())
@@ -256,6 +260,11 @@ class ExcelVCTest(unittest.TestCase):
             result = self.run_cli(cwd, "stash", "list")
             self.assert_ok(result)
             self.assertIn("stash@{0}: work", result.stdout)
+            result = self.run_cli(cwd, "stash", "apply")
+            self.assert_ok(result)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,99\n")
+            self.assert_ok(self.run_cli(cwd, "restore", "items.csv"))
+            (cwd / "scratch.csv").unlink()
             result = self.run_cli(cwd, "stash", "pop")
             self.assert_ok(result)
             self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,99\n")
@@ -263,6 +272,30 @@ class ExcelVCTest(unittest.TestCase):
             result = self.run_cli(cwd, "stash", "list")
             self.assert_ok(result)
             self.assertNotIn("stash@{0}", result.stdout)
+
+            (cwd / "items.csv").write_text("sku,price\nM001,42\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "stash", "-m", "drop me"))
+            result = self.run_cli(cwd, "stash", "drop")
+            self.assert_ok(result)
+            self.assertIn("Dropped stash", result.stdout)
+
+    def test_checkout_commit_detaches_head(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v1"))
+            first = (cwd / ".excelvc" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
+
+            (cwd / "items.csv").write_text("sku,price\nM001,12\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v2"))
+
+            result = self.run_cli(cwd, "checkout", first)
+            self.assert_ok(result)
+            self.assertEqual((cwd / ".excelvc" / "HEAD").read_text(encoding="utf-8").strip(), first)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,10\n")
 
     def test_excelvcignore_filters_scan_based_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
