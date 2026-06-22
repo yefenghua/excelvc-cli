@@ -61,11 +61,29 @@ class ObjectStore:
         return path.read_bytes()
 
     def resolve_commit(self, rev: str) -> str:
+        if "~" in rev:
+            base, depth_text = rev.split("~", 1)
+            if not depth_text.isdigit():
+                raise RepoError(f"invalid revision: {rev}")
+            current = self.resolve_commit(base or "HEAD")
+            for _ in range(int(depth_text)):
+                commit = self.read_json_object("commits", current)
+                parents = commit.get("parents", [])
+                if not parents:
+                    raise RepoError(f"revision has no parent: {rev}")
+                current = parents[0]
+            return current
         if rev == "HEAD":
             head = self.repo.read_head_commit()
             if head is None:
                 raise RepoError("HEAD does not point to a commit")
             return head
+        ref_path = self.repo.vcs_dir / "refs" / "heads" / rev
+        if ref_path.exists():
+            value = ref_path.read_text(encoding="utf-8").strip()
+            if value:
+                return value
+            raise RepoError(f"branch has no commits: {rev}")
         if rev.startswith("sha256:"):
             path = self._path("commits", rev)
             if path.exists():
@@ -89,4 +107,3 @@ class ObjectStore:
         commit = self.read_json_object("commits", commit_id)
         tree = self.read_json_object("trees", commit["tree"])
         return tree.get("entries", {})
-

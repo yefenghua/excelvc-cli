@@ -140,6 +140,9 @@ def diff(
 ) -> None:
     repo = _repo()
     extra_paths = [arg for arg in ctx.args if arg != "--"]
+    if commit_a and not commit_b and not cached:
+        extra_paths.insert(0, commit_a)
+        commit_a = None
     path_filter = set(extra_paths) if extra_paths else None
     if cached:
         diffs = diff_cached(repo, sheet=sheet, paths=path_filter)
@@ -172,4 +175,3 @@ def reset(
 
 if __name__ == "__main__":
     app()
-
