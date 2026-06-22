@@ -14,7 +14,7 @@ from .parsers import parse_file
 from .refs import branch_exists
 from .repo import Repo, RepoError
 from .utils.jsonio import write_json
-from .utils.paths import scan_supported_files, to_repo_path
+from .utils.paths import load_ignore_patterns, scan_supported_files, to_repo_path
 from .workspace import require_clean, restore_paths_from_entries, restore_working_tree, write_index_tree
 
 
@@ -162,9 +162,10 @@ def show_object(repo: Repo, rev: str) -> str:
 
 
 def clean(repo: Repo, *, force: bool = False) -> list[str]:
+    ignore_patterns = load_ignore_patterns(repo.root, repo.config().get("ignore", []))
     untracked = [
         path
-        for path in scan_supported_files(repo.root)
+        for path in scan_supported_files(repo.root, ignore_patterns)
         if path not in Index.load(repo).entries
         and path not in ObjectStore(repo).commit_tree_entries(repo.read_head_commit())
     ]

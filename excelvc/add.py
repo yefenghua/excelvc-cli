@@ -6,22 +6,26 @@ from .index import Index
 from .objects import ObjectStore
 from .parsers import parse_file
 from .repo import Repo
-from .utils.paths import is_supported_file, scan_supported_files, to_repo_path
+from .utils.paths import is_ignored, is_supported_file, load_ignore_patterns, scan_supported_files, to_repo_path
 from .utils.time import now_iso
 
 
 def expand_add_paths(repo: Repo, paths: tuple[Path, ...]) -> tuple[list[str], list[str]]:
     selected: list[str] = []
     ignored: list[str] = []
+    ignore_patterns = load_ignore_patterns(repo.root, repo.config().get("ignore", []))
     for path in paths:
         absolute = path if path.is_absolute() else repo.root / path
         if path.as_posix() == "." or absolute.is_dir():
-            for rel in scan_supported_files(absolute.resolve()):
+            for rel in scan_supported_files(absolute.resolve(), ignore_patterns):
                 full = absolute.resolve() / rel
                 selected.append(to_repo_path(repo.root, full))
             continue
-        if is_supported_file(absolute):
-            selected.append(to_repo_path(repo.root, absolute))
+        rel = to_repo_path(repo.root, absolute)
+        if is_ignored(rel, ignore_patterns):
+            ignored.append(path.as_posix())
+        elif is_supported_file(absolute):
+            selected.append(rel)
         else:
             ignored.append(path.as_posix())
     return sorted(set(selected)), ignored
@@ -66,4 +70,3 @@ def add_paths(repo: Repo, paths: tuple[Path, ...]) -> tuple[list[str], list[str]
 
     index.save()
     return added, ignored
-

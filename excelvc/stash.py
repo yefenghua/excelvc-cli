@@ -10,7 +10,7 @@ from .objects import ObjectStore, hash_object
 from .parsers import parse_file
 from .repo import Repo, RepoError
 from .utils.jsonio import read_json, write_json
-from .utils.paths import scan_supported_files
+from .utils.paths import load_ignore_patterns, scan_supported_files
 from .utils.time import now_iso
 from .workspace import restore_working_tree, write_index_tree
 
@@ -30,7 +30,8 @@ def _write(repo: Repo, stashes: list[dict[str, Any]]) -> None:
 def _working_entries(repo: Repo) -> dict[str, dict]:
     store = ObjectStore(repo)
     entries: dict[str, dict] = {}
-    for path in scan_supported_files(repo.root):
+    ignore_patterns = load_ignore_patterns(repo.root, repo.config().get("ignore", []))
+    for path in scan_supported_files(repo.root, ignore_patterns):
         absolute = repo.root / path
         snapshot = parse_file(absolute, repo.config())
         snapshot_id = store.write_json_object("snapshots", snapshot)

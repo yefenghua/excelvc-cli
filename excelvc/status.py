@@ -6,7 +6,7 @@ from .index import Index
 from .objects import ObjectStore
 from .parsers import parse_file
 from .repo import Repo
-from .utils.paths import scan_supported_files
+from .utils.paths import load_ignore_patterns, scan_supported_files
 
 
 @dataclass
@@ -64,8 +64,8 @@ def get_status(repo: Repo) -> StatusResult:
             result.modified.append(path)
 
     tracked = set(head_entries) | {p for p, e in index.entries.items() if not e.get("deleted")}
-    for path in scan_supported_files(repo.root):
+    ignore_patterns = load_ignore_patterns(repo.root, repo.config().get("ignore", []))
+    for path in scan_supported_files(repo.root, ignore_patterns):
         if path not in tracked:
             result.untracked.append(path)
     return result
-
