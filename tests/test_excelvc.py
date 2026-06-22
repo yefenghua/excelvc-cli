@@ -237,6 +237,92 @@ class ExcelVCTest(unittest.TestCase):
             self.assert_ok(result)
             self.assertIn("Changes not staged for commit:", result.stdout)
 
+    def test_stash_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "base"))
+
+            (cwd / "items.csv").write_text("sku,price\nM001,99\n", encoding="utf-8")
+            (cwd / "scratch.csv").write_text("tmp\n1\n", encoding="utf-8")
+            result = self.run_cli(cwd, "stash", "-m", "work")
+            self.assert_ok(result)
+            self.assertIn("work", result.stdout)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,10\n")
+            self.assertFalse((cwd / "scratch.csv").exists())
+
+            result = self.run_cli(cwd, "stash", "list")
+            self.assert_ok(result)
+            self.assertIn("stash@{0}: work", result.stdout)
+            result = self.run_cli(cwd, "stash", "pop")
+            self.assert_ok(result)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,99\n")
+            self.assertTrue((cwd / "scratch.csv").exists())
+            result = self.run_cli(cwd, "stash", "list")
+            self.assert_ok(result)
+            self.assertNotIn("stash@{0}", result.stdout)
+
+    def test_cherry_pick_revert_merge_and_rebase(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "base.csv").write_text("name,value\nbase,1\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "base"))
+
+            self.assert_ok(self.run_cli(cwd, "switch", "-c", "feature"))
+            (cwd / "feature.csv").write_text("name,value\nfeature,2\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "feature add"))
+            feature_commit = (cwd / ".excelvc" / "refs" / "heads" / "feature").read_text(encoding="utf-8").strip()
+
+            self.assert_ok(self.run_cli(cwd, "switch", "main"))
+            result = self.run_cli(cwd, "cherry-pick", feature_commit)
+            self.assert_ok(result)
+            self.assertTrue((cwd / "feature.csv").exists())
+            result = self.run_cli(cwd, "revert", "HEAD")
+            self.assert_ok(result)
+            self.assertFalse((cwd / "feature.csv").exists())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "base.csv").write_text("name,value\nbase,1\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "base"))
+
+            self.assert_ok(self.run_cli(cwd, "switch", "-c", "feature"))
+            (cwd / "feature.csv").write_text("name,value\nfeature,2\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "feature add"))
+
+            self.assert_ok(self.run_cli(cwd, "switch", "main"))
+            (cwd / "main.csv").write_text("name,value\nmain,3\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "main add"))
+            result = self.run_cli(cwd, "merge", "feature")
+            self.assert_ok(result)
+            self.assertTrue((cwd / "feature.csv").exists())
+            self.assertTrue((cwd / "main.csv").exists())
+
+            self.assert_ok(self.run_cli(cwd, "switch", "-c", "topic"))
+            (cwd / "topic.csv").write_text("name,value\ntopic,4\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "topic add"))
+
+            self.assert_ok(self.run_cli(cwd, "switch", "main"))
+            (cwd / "later.csv").write_text("name,value\nlater,5\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "later main"))
+
+            self.assert_ok(self.run_cli(cwd, "switch", "topic"))
+            result = self.run_cli(cwd, "rebase", "main")
+            self.assert_ok(result)
+            self.assertTrue((cwd / "later.csv").exists())
+            self.assertTrue((cwd / "topic.csv").exists())
+
     def test_xlsx_snapshot_records_formula(self) -> None:
         try:
             from openpyxl import Workbook
