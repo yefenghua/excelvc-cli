@@ -264,6 +264,30 @@ class ExcelVCTest(unittest.TestCase):
             self.assert_ok(result)
             self.assertNotIn("stash@{0}", result.stdout)
 
+    def test_excelvcignore_filters_scan_based_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / ".excelvcignore").write_text("ignored.csv\nscratch-*.csv\n", encoding="utf-8")
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            (cwd / "ignored.csv").write_text("ignore\n1\n", encoding="utf-8")
+            (cwd / "scratch-temp.csv").write_text("tmp\n1\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            result = self.run_cli(cwd, "add", ".")
+            self.assert_ok(result)
+            self.assertIn("added: items.csv", result.stdout)
+            self.assertNotIn("ignored.csv", result.stdout)
+            self.assertNotIn("scratch-temp.csv", result.stdout)
+
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertNotIn("ignored.csv", result.stdout)
+            self.assertNotIn("scratch-temp.csv", result.stdout)
+
+            result = self.run_cli(cwd, "clean", "-n")
+            self.assert_ok(result)
+            self.assertNotIn("ignored.csv", result.stdout)
+            self.assertNotIn("scratch-temp.csv", result.stdout)
+
     def test_cherry_pick_revert_merge_and_rebase(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
