@@ -288,6 +288,31 @@ class ExcelVCTest(unittest.TestCase):
             self.assertNotIn("ignored.csv", result.stdout)
             self.assertNotIn("scratch-temp.csv", result.stdout)
 
+    def test_table_mode_diff_uses_configured_key(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text(
+                "sku,name,price\nM001,Copper,10\nM002,Iron,8\n",
+                encoding="utf-8",
+            )
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "config", "table-key", "items.csv", "__csv__", "sku"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "base"))
+
+            (cwd / "items.csv").write_text(
+                "sku,name,price\nM001,Copper,12\nM003,Tape,2\n",
+                encoding="utf-8",
+            )
+            result = self.run_cli(cwd, "diff", "--mode", "table")
+            self.assert_ok(result)
+            self.assertIn("[CSV: items.csv key=sku]", result.stdout)
+            self.assertIn("~ M001", result.stdout)
+            self.assertIn("- price: 10", result.stdout)
+            self.assertIn("+ price: 12", result.stdout)
+            self.assertIn("- M002", result.stdout)
+            self.assertIn("+ M003", result.stdout)
+
     def test_cherry_pick_revert_merge_and_rebase(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
