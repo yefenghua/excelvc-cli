@@ -1063,39 +1063,112 @@ excelvc reset --hard HEAD~1 --yes
 - index 与该提交一致。
 - 工作区被管理文件恢复为该提交版本。
 
-## 14. 后续演进
+## 14. Git-like 本地能力补齐
 
-### 14.1 分支
+ExcelVC 的目标不是完整复制 Git 的底层对象库、网络协议和文本补丁生态，而是对齐 Git 对本地版本管理最常用的 porcelain 操作，并让这些操作基于表格内容快照工作。
 
-加入：
+### 14.1 范围划分
+
+明确不实现的 Git 能力：
+
+- 远程和联网：`clone`、`fetch`、`pull`、`push`、`remote`、`ls-remote`。
+- 邮件和补丁流：`am`、`format-patch`、`send-email`、`request-pull`。
+- GUI 和 Web：`gitk`、`gui`、`citool`、`gitweb`、`instaweb`。
+- 外部 VCS 互操作：`svn`、`p4`、`cvsimport`、`cvsexportcommit`、`archimport`。
+- 多工作树和子模块：`worktree`、`submodule`。
+- 底层 plumbing 和仓库维护细节：`hash-object`、`cat-file`、`commit-tree`、`read-tree`、`update-index`、`pack-*`、`gc`、`fsck`、`repack`、`prune` 等。
+- 签名和凭据：`verify-commit`、`verify-tag`、`credential-*`。
+
+ExcelVC 需要实现的本地 porcelain 能力：
+
+| Git 能力 | ExcelVC 命令 | 说明 |
+| --- | --- | --- |
+| 仓库初始化 | `init` | 已在 MVP 实现 |
+| 暂存 | `add`、`rm`、`mv` | 管理表格文件的增删改和重命名 |
+| 查看状态 | `status`、`ls-files` | 展示工作区、index、HEAD 和已跟踪文件 |
+| 提交历史 | `commit`、`log`、`show`、`reflog` | 查看提交、提交详情和引用移动 |
+| 差异 | `diff` | 工作区、暂存区、提交之间的表格内容 diff |
+| 恢复和重置 | `restore`、`checkout -- <path>`、`reset --soft/--mixed/--hard` | 恢复文件或移动 HEAD/index |
+| 分支 | `branch`、`switch`、`checkout <branch>` | 创建、删除、列出、切换分支 |
+| 分离 HEAD | `checkout <commit>` | 查看历史提交，不移动分支引用 |
+| 标签 | `tag`、`show <tag>` | 给提交命名 |
+| 临时保存 | `stash`、`stash list`、`stash pop`、`stash apply`、`stash drop` | 保存 index 和工作区改动 |
+| 历史操作 | `cherry-pick`、`revert` | 把已有提交变更应用到当前分支，或生成反向提交 |
+| 分支整合 | `merge`、`rebase` | 首版支持安全场景，复杂冲突留给后续增强 |
+| 清理 | `clean` | 删除未跟踪的表格文件，默认 dry-run |
+| 配置 | `config` | 读取和设置 `.excelvc/config.json` |
+| 忽略 | `.excelvcignore` | 忽略临时表格和用户配置的模式 |
+| 搜索 | `grep` | 在 snapshot 值和公式中搜索 |
+| 归档 | `archive` | 从提交导出被管理文件 |
+
+### 14.2 本轮非 MVP 实现目标
+
+本轮在 MVP 之上补齐以下能力：
 
 ```bash
+excelvc config --list
+excelvc config get <key>
+excelvc config set <key> <value>
+
 excelvc branch
-excelvc switch
-excelvc checkout
-```
+excelvc branch <name>
+excelvc branch -d <name>
+excelvc switch <branch>
+excelvc switch -c <branch>
+excelvc checkout <branch-or-commit>
+excelvc checkout -- <path>...
 
-需要支持：
+excelvc restore <path>...
+excelvc restore --staged <path>...
+excelvc rm <path>...
+excelvc mv <source> <target>
+excelvc ls-files
 
-- 创建分支。
-- 删除分支。
-- 切换分支。
-- 分离 HEAD。
-- 防止未提交修改被覆盖。
+excelvc tag
+excelvc tag <name> [commit]
+excelvc tag -d <name>
+excelvc show <commit-or-tag>
 
-### 14.2 stash
-
-加入：
-
-```bash
 excelvc stash
 excelvc stash list
-excelvc stash pop
+excelvc stash apply [stash@{n}]
+excelvc stash pop [stash@{n}]
+excelvc stash drop [stash@{n}]
+
+excelvc cherry-pick <commit>
+excelvc revert <commit>
+excelvc merge <branch-or-commit>
+excelvc rebase <branch-or-commit>
+
+excelvc clean -n
+excelvc clean -f
+excelvc grep <pattern>
+excelvc archive <commit> --output <zip>
 ```
 
-适合用户临时切换版本或分支。
+实现约束：
 
-### 14.3 语义 diff
+- `switch`、`checkout`、`merge`、`rebase`、`reset --hard` 在覆盖工作区前必须检查未提交变更，除非用户传入 `--force` 或 `--yes`。
+- `merge` 首版支持 fast-forward 和无冲突三方合并；有同一路径双方都修改时中止，并写入清晰错误。
+- `rebase` 首版按当前分支相对目标分支的线性提交逐个 cherry-pick；遇到冲突中止。
+- `cherry-pick` 和 `revert` 首版基于 tree-level 三方比较，不尝试单元格级自动冲突合并。
+- `stash` 保存 base commit、index tree、working tree、原始文件对象，并在 `pop` 成功后删除 stash。
+- `archive` 只导出指定 commit 中被管理的原始文件，不导出 `.excelvc/`。
+
+### 14.3 后续增强
+
+以下能力保留为增强项，不阻塞本轮 Git-like 本地能力：
+
+- `bisect`：需要用户提供测试命令，并自动 checkout 历史提交。
+- `blame`：表格单元格级 blame 需要记录每个 cell 最后修改提交。
+- `describe`：基于 tag 生成可读版本名。
+- `shortlog`：按作者聚合提交。
+- `range-diff`：比较两段提交序列。
+- `notes`：给提交或路径附加说明。
+- `ignore` 调试：类似 `check-ignore` 的解释输出。
+- `merge --continue/--abort`、`rebase --continue/--abort`：需要更完整的冲突状态机。
+
+### 14.4 语义 diff
 
 加入表头识别和主键配置：
 
@@ -1104,7 +1177,7 @@ excelvc diff --mode table
 excelvc config table-key 报价表.xlsx 报价表 物料编码
 ```
 
-### 14.4 样式和批注 diff
+### 14.5 样式和批注 diff
 
 可选：
 
@@ -1115,7 +1188,7 @@ excelvc diff --comments
 
 默认不展示，避免噪音。
 
-### 14.5 merge
+### 14.6 merge
 
 后续可实现：
 
