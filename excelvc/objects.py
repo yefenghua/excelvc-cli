@@ -84,6 +84,12 @@ class ObjectStore:
             if value:
                 return value
             raise RepoError(f"branch has no commits: {rev}")
+        tag_path = self.repo.vcs_dir / "refs" / "tags" / rev
+        if tag_path.exists():
+            value = tag_path.read_text(encoding="utf-8").strip()
+            if value:
+                return value
+            raise RepoError(f"tag has no commit: {rev}")
         if rev.startswith("sha256:"):
             path = self._path("commits", rev)
             if path.exists():

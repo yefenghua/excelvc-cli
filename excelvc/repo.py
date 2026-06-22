@@ -48,7 +48,9 @@ class Repo:
 
         for directory in [
             repo.vcs_dir / "refs" / "heads",
+            repo.vcs_dir / "refs" / "tags",
             repo.vcs_dir / "logs" / "refs" / "heads",
+            repo.vcs_dir / "logs" / "refs" / "tags",
             repo.vcs_dir / "objects" / "commits",
             repo.vcs_dir / "objects" / "trees",
             repo.vcs_dir / "objects" / "snapshots",
@@ -65,24 +67,38 @@ class Repo:
     def config(self) -> dict:
         return read_json(self.config_path, DEFAULT_CONFIG.copy())
 
-    def read_head_ref(self) -> str:
+    def read_head_target(self) -> str:
         if not self.head_path.exists():
             raise RepoError("missing HEAD")
-        text = self.head_path.read_text(encoding="utf-8").strip()
+        return self.head_path.read_text(encoding="utf-8").strip()
+
+    def read_head_ref(self) -> str | None:
+        text = self.read_head_target()
         if text.startswith("ref: "):
             return text[5:]
-        raise RepoError("detached HEAD is not supported in MVP")
+        return None
 
     def branch_name(self) -> str:
         ref = self.read_head_ref()
+        if ref is None:
+            commit = self.read_head_commit()
+            short = commit.split(":", 1)[1][:7] if commit else "unknown"
+            return f"HEAD detached at {short}"
         prefix = "refs/heads/"
         return ref[len(prefix) :] if ref.startswith(prefix) else ref
 
     def ref_path(self, ref: str | None = None) -> Path:
-        return self.vcs_dir / (ref or self.read_head_ref())
+        ref = ref or self.read_head_ref()
+        if ref is None:
+            raise RepoError("HEAD is detached")
+        return self.vcs_dir / ref
 
     def read_head_commit(self) -> str | None:
-        path = self.ref_path()
+        ref = self.read_head_ref()
+        if ref is None:
+            value = self.read_head_target()
+            return value or None
+        path = self.ref_path(ref)
         if not path.exists():
             return None
         value = path.read_text(encoding="utf-8").strip()
@@ -91,10 +107,26 @@ class Repo:
     def update_head(self, new_commit: str, *, action: str, message: str) -> None:
         ref = self.read_head_ref()
         old = self.read_head_commit()
-        self.ref_path(ref).parent.mkdir(parents=True, exist_ok=True)
-        self.ref_path(ref).write_text(f"{new_commit}\n", encoding="utf-8")
+        if ref is None:
+            self.head_path.write_text(f"{new_commit}\n", encoding="utf-8")
+        else:
+            self.ref_path(ref).parent.mkdir(parents=True, exist_ok=True)
+            self.ref_path(ref).write_text(f"{new_commit}\n", encoding="utf-8")
         self._append_reflog("HEAD", old, new_commit, action, message)
-        self._append_reflog(ref, old, new_commit, action, message)
+        if ref is not None:
+            self._append_reflog(ref, old, new_commit, action, message)
+
+    def set_head_ref(self, ref: str, *, action: str, message: str) -> None:
+        old = self.read_head_commit()
+        self.head_path.write_text(f"ref: {ref}\n", encoding="utf-8")
+        new = self.read_head_commit()
+        if new is not None:
+            self._append_reflog("HEAD", old, new, action, message)
+
+    def detach_head(self, commit_id: str, *, action: str, message: str) -> None:
+        old = self.read_head_commit()
+        self.head_path.write_text(f"{commit_id}\n", encoding="utf-8")
+        self._append_reflog("HEAD", old, commit_id, action, message)
 
     def _append_reflog(
         self, ref: str, old: str | None, new: str, action: str, message: str
@@ -114,4 +146,3 @@ class Repo:
         with log_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True))
             fh.write("\n")
-
