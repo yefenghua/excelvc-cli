@@ -30,12 +30,13 @@ class ExcelVCTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
             (cwd / "items.csv").write_text("sku,name,price\nM001,Copper,10\n", encoding="utf-8")
+            (cwd / "other.csv").write_text("sku,name,price\nM002,Iron,8\n", encoding="utf-8")
 
             result = self.run_cli(cwd, "init")
             self.assert_ok(result)
             self.assertTrue((cwd / ".excelvc" / "HEAD").exists())
 
-            result = self.run_cli(cwd, "add", "items.csv")
+            result = self.run_cli(cwd, "add", "items.csv", "other.csv")
             self.assert_ok(result)
             self.assertIn("added: items.csv", result.stdout)
 
@@ -56,10 +57,32 @@ class ExcelVCTest(unittest.TestCase):
             self.assert_ok(result)
             self.assertIn("- row 2 col 3", result.stdout)
             self.assertIn("+ row 2 col 3", result.stdout)
+            self.assertNotIn("other.csv", result.stdout)
+
+            result = self.run_cli(cwd, "diff", "--", "items.csv")
+            self.assert_ok(result)
+            self.assertIn("diff --excelvc a/items.csv b/items.csv", result.stdout)
 
             result = self.run_cli(cwd, "log", "--oneline")
             self.assert_ok(result)
             self.assertIn("initial", result.stdout)
+
+    def test_diff_supports_parent_revision_syntax(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v1"))
+
+            (cwd / "items.csv").write_text("sku,price\nM001,12\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v2"))
+
+            result = self.run_cli(cwd, "diff", "HEAD~1", "HEAD")
+            self.assert_ok(result)
+            self.assertIn("- row 2 col 2", result.stdout)
+            self.assertIn("+ row 2 col 2", result.stdout)
 
     def test_reset_hard_restores_committed_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,4 +133,3 @@ class ExcelVCTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
