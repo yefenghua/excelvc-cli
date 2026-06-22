@@ -78,8 +78,9 @@ def switch_to_branch(repo: Repo, branch: str, *, create: bool = False, force: bo
     repo.set_head_ref(ref, action="switch", message=f"switch: {branch}")
     commit_id = repo.read_head_commit()
     entries = ObjectStore(repo).commit_tree_entries(commit_id)
+    previous_entries = Index.load(repo).entries
     write_index_tree(repo, entries)
-    restore_working_tree(repo, entries)
+    restore_working_tree(repo, entries, previous_entries=previous_entries)
     return commit_id
 
 
@@ -91,8 +92,9 @@ def checkout_target(repo: Repo, target: str, *, force: bool = False) -> str | No
     commit_id = store.resolve_commit(target)
     repo.detach_head(commit_id, action="checkout", message=f"checkout: {target}")
     entries = store.commit_tree_entries(commit_id)
+    previous_entries = Index.load(repo).entries
     write_index_tree(repo, entries)
-    restore_working_tree(repo, entries)
+    restore_working_tree(repo, entries, previous_entries=previous_entries)
     return commit_id
 
 
@@ -202,4 +204,3 @@ def archive_commit(repo: Repo, rev: str, output: Path) -> None:
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path, entry in sorted(entries.items()):
             archive.writestr(path, store.read_file(entry["file_hash"]))
-

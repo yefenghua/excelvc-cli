@@ -26,10 +26,15 @@ from .commands import (
 from .commit import create_commit
 from .diff.render_terminal import render_file_diffs
 from .diffing import diff_cached, diff_commits, diff_working
+from .history import cherry_pick as cherry_pick_commit
+from .history import merge as merge_commit
+from .history import rebase as rebase_branch
+from .history import revert as revert_commit
 from .logs import iter_commits, read_reflog
 from .refs import create_branch, create_tag, delete_branch, delete_tag, list_branches, list_tags
 from .repo import Repo, RepoError
 from .reset import has_uncommitted_changes, reset_to
+from .stash import apply_stash, create_stash, drop_stash, list_stashes, pop_stash
 from .status import get_status
 
 
@@ -395,6 +400,85 @@ def archive_cmd(
     try:
         archive_commit(repo, commit, output)
         console.print(f"wrote: {output}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def stash(
+    action: Optional[str] = typer.Argument(None, help="list, apply, pop, drop, or omitted to push."),
+    ref: Optional[str] = typer.Argument(None),
+    message: Optional[str] = typer.Option(None, "--message", "-m"),
+) -> None:
+    repo = _repo()
+    try:
+        if action is None or action == "push":
+            item = create_stash(repo, message)
+            console.print(f"Saved working directory and index state {item['id'].split(':', 1)[1][:7]}: {item['message']}")
+            return
+        if action == "list":
+            for index, item in enumerate(list_stashes(repo)):
+                console.print(f"stash@{{{index}}}: {item['message']}")
+            return
+        if action == "apply":
+            item = apply_stash(repo, ref)
+            console.print(f"Applied stash: {item['message']}")
+            return
+        if action == "pop":
+            item = pop_stash(repo, ref)
+            console.print(f"Applied and dropped stash: {item['message']}")
+            return
+        if action == "drop":
+            item = drop_stash(repo, ref)
+            console.print(f"Dropped stash: {item['message']}")
+            return
+        raise RepoError("usage: excelvc stash [list|apply|pop|drop] [stash@{n}]")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("cherry-pick")
+def cherry_pick_cmd(commit: str) -> None:
+    repo = _repo()
+    try:
+        commit_id = cherry_pick_commit(repo, commit)
+        console.print(f"[{repo.branch_name()} {_short(commit_id)}] cherry-picked {commit}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("revert")
+def revert_cmd(commit: str) -> None:
+    repo = _repo()
+    try:
+        commit_id = revert_commit(repo, commit)
+        console.print(f"[{repo.branch_name()} {_short(commit_id)}] reverted {commit}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("merge")
+def merge_cmd(commit: str) -> None:
+    repo = _repo()
+    try:
+        commit_id, status = merge_commit(repo, commit)
+        if commit_id:
+            console.print(f"{status}: {_short(commit_id)}")
+        else:
+            console.print(status)
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("rebase")
+def rebase_cmd(commit: str) -> None:
+    repo = _repo()
+    try:
+        commits = rebase_branch(repo, commit)
+        if commits:
+            console.print(f"Successfully rebased {len(commits)} commits")
+        else:
+            console.print("Current branch is up to date")
     except Exception as exc:
         _fail(exc)
 
