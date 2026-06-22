@@ -7,12 +7,29 @@ import typer
 from rich.console import Console
 
 from .add import add_paths
+from .commands import (
+    archive_commit,
+    checkout_paths,
+    checkout_target,
+    clean as clean_untracked,
+    config_get,
+    config_list,
+    config_set,
+    grep_snapshots,
+    ls_files,
+    mv_path,
+    restore_paths,
+    rm_paths,
+    show_object,
+    switch_to_branch,
+)
 from .commit import create_commit
 from .diff.render_terminal import render_file_diffs
 from .diffing import diff_cached, diff_commits, diff_working
 from .logs import iter_commits, read_reflog
+from .refs import create_branch, create_tag, delete_branch, delete_tag, list_branches, list_tags
 from .repo import Repo, RepoError
-from .reset import has_uncommitted_changes, reset_hard
+from .reset import has_uncommitted_changes, reset_to
 from .status import get_status
 
 
@@ -30,6 +47,11 @@ def _repo() -> Repo:
 
 def _short(object_id: str) -> str:
     return object_id.split(":", 1)[1][:7]
+
+
+def _fail(exc: Exception) -> None:
+    console.print(f"error: {exc}", style="red")
+    raise typer.Exit(1)
 
 
 @app.command()
@@ -159,18 +181,222 @@ def diff(
 def reset(
     commit: str = typer.Argument(..., help="Commit to reset to."),
     hard: bool = typer.Option(False, "--hard", help="Reset HEAD, index, and working tree."),
+    mixed: bool = typer.Option(False, "--mixed", help="Reset HEAD and index."),
+    soft: bool = typer.Option(False, "--soft", help="Reset only HEAD."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
-    if not hard:
-        console.print("error: MVP only supports reset --hard <commit>", style="red")
+    modes = [name for name, enabled in [("hard", hard), ("mixed", mixed), ("soft", soft)] if enabled]
+    if len(modes) > 1:
+        console.print("error: choose only one reset mode", style="red")
         raise typer.Exit(1)
+    mode = modes[0] if modes else "mixed"
     repo = _repo()
-    if has_uncommitted_changes(repo) and not yes:
+    if mode == "hard" and has_uncommitted_changes(repo) and not yes:
         confirmed = typer.confirm("reset --hard will overwrite managed working files. Continue?")
         if not confirmed:
             raise typer.Exit(1)
-    commit_id = reset_hard(repo, commit)
+    commit_id = reset_to(repo, commit, mode=mode)
     console.print(f"HEAD is now at {_short(commit_id)}")
+
+
+@app.command("config")
+def config_cmd(
+    action: Optional[str] = typer.Argument(None, help="get, set, or omitted with --list."),
+    key: Optional[str] = typer.Argument(None),
+    value: Optional[str] = typer.Argument(None),
+    list_: bool = typer.Option(False, "--list", help="List all config values."),
+) -> None:
+    repo = _repo()
+    try:
+        if list_ or action is None:
+            for name, item in config_list(repo):
+                console.print(f"{name}={item}")
+            return
+        if action == "get" and key:
+            console.print(config_get(repo, key))
+            return
+        if action == "set" and key and value is not None:
+            config_set(repo, key, value)
+            return
+        raise RepoError("usage: excelvc config --list | config get <key> | config set <key> <value>")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def branch(
+    name: Optional[str] = typer.Argument(None),
+    delete: bool = typer.Option(False, "--delete", "-d", help="Delete a branch."),
+) -> None:
+    repo = _repo()
+    try:
+        if delete:
+            if not name:
+                raise RepoError("branch name required")
+            delete_branch(repo, name)
+            console.print(f"Deleted branch {name}")
+            return
+        if name:
+            create_branch(repo, name)
+            console.print(f"Created branch {name}")
+            return
+        for item in list_branches(repo):
+            prefix = "*" if item.current else " "
+            suffix = f" {_short(item.commit)}" if item.commit else ""
+            console.print(f"{prefix} {item.name}{suffix}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def switch(
+    branch: str = typer.Argument(...),
+    create: bool = typer.Option(False, "--create", "-c", help="Create branch before switching."),
+    force: bool = typer.Option(False, "--force", help="Discard local changes."),
+) -> None:
+    repo = _repo()
+    try:
+        switch_to_branch(repo, branch, create=create, force=force)
+        console.print(f"Switched to branch {branch}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def checkout(
+    ctx: typer.Context,
+    target: Optional[str] = typer.Argument(None),
+    force: bool = typer.Option(False, "--force", help="Discard local changes."),
+) -> None:
+    repo = _repo()
+    try:
+        args = [arg for arg in ctx.args if arg != "--"]
+        if target == "--":
+            target = None
+        if args or (target and Path(target).suffix):
+            paths = [Path(arg) for arg in ([target] if target else []) + args]
+            restored = checkout_paths(repo, paths)
+            for path in restored:
+                console.print(f"restored: {path}")
+            return
+        if not target:
+            raise RepoError("checkout requires a branch, commit, or paths")
+        checkout_target(repo, target, force=force)
+        console.print(f"Checked out {target}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def restore(
+    paths: list[Path] = typer.Argument(...),
+    staged: bool = typer.Option(False, "--staged", help="Restore paths in the index from HEAD."),
+) -> None:
+    repo = _repo()
+    try:
+        restored = restore_paths(repo, paths, staged=staged)
+        for path in restored:
+            console.print(f"restored: {path}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("rm")
+def rm_cmd(
+    paths: list[Path] = typer.Argument(...),
+    cached: bool = typer.Option(False, "--cached", help="Only remove from index."),
+) -> None:
+    repo = _repo()
+    try:
+        removed = rm_paths(repo, paths, cached=cached)
+        for path in removed:
+            console.print(f"removed: {path}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("mv")
+def mv_cmd(source: Path, target: Path) -> None:
+    repo = _repo()
+    try:
+        old, new = mv_path(repo, source, target)
+        console.print(f"renamed: {old} -> {new}")
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command("ls-files")
+def ls_files_cmd() -> None:
+    repo = _repo()
+    for path in ls_files(repo):
+        console.print(path)
+
+
+@app.command()
+def tag(
+    name: Optional[str] = typer.Argument(None),
+    commit: Optional[str] = typer.Argument(None),
+    delete: bool = typer.Option(False, "--delete", "-d", help="Delete a tag."),
+) -> None:
+    repo = _repo()
+    try:
+        if delete:
+            if not name:
+                raise RepoError("tag name required")
+            delete_tag(repo, name)
+            console.print(f"Deleted tag {name}")
+            return
+        if name:
+            create_tag(repo, name, commit)
+            console.print(f"Created tag {name}")
+            return
+        for item in list_tags(repo):
+            console.print(item.name)
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def show(rev: str = typer.Argument("HEAD")) -> None:
+    repo = _repo()
+    try:
+        console.print(show_object(repo, rev))
+    except Exception as exc:
+        _fail(exc)
+
+
+@app.command()
+def clean(
+    dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Show what would be removed."),
+    force: bool = typer.Option(False, "--force", "-f", help="Remove untracked supported files."),
+) -> None:
+    repo = _repo()
+    if not dry_run and not force:
+        console.print("error: clean requires -n or -f", style="red")
+        raise typer.Exit(1)
+    removed = clean_untracked(repo, force=force)
+    for path in removed:
+        console.print(f"{'removed' if force else 'would remove'}: {path}")
+
+
+@app.command("grep")
+def grep_cmd(pattern: str) -> None:
+    repo = _repo()
+    for match in grep_snapshots(repo, pattern):
+        console.print(match)
+
+
+@app.command("archive")
+def archive_cmd(
+    commit: str = typer.Argument("HEAD"),
+    output: Path = typer.Option(..., "--output", "-o", help="Output zip file."),
+) -> None:
+    repo = _repo()
+    try:
+        archive_commit(repo, commit, output)
+        console.print(f"wrote: {output}")
+    except Exception as exc:
+        _fail(exc)
 
 
 if __name__ == "__main__":

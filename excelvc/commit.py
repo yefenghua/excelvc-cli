@@ -21,7 +21,13 @@ def index_tree_entries(index: Index) -> dict[str, dict]:
     return entries
 
 
-def create_commit(repo: Repo, message: str) -> tuple[str | None, int]:
+def create_commit(
+    repo: Repo,
+    message: str,
+    *,
+    parents: list[str | None] | None = None,
+    action: str = "commit",
+) -> tuple[str | None, int]:
     store = ObjectStore(repo)
     index = Index.load(repo)
     tree_entries = index_tree_entries(index)
@@ -41,13 +47,13 @@ def create_commit(repo: Repo, message: str) -> tuple[str | None, int]:
         "type": "commit",
         "version": 1,
         "tree": tree_id,
-        "parents": [head_commit] if head_commit else [],
+        "parents": [parent for parent in (parents if parents is not None else [head_commit]) if parent],
         "author": config.get("user", {"name": "local", "email": None}),
         "message": message,
         "created_at": now_iso(),
     }
     commit_id = store.write_json_object("commits", commit)
-    repo.update_head(commit_id, action="commit", message=message)
+    repo.update_head(commit_id, action=action, message=message)
     index.replace_entries(
         {
             path: {
@@ -60,4 +66,3 @@ def create_commit(repo: Repo, message: str) -> tuple[str | None, int]:
     )
     index.save()
     return commit_id, len(tree_entries)
-
