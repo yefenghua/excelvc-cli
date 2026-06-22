@@ -84,6 +84,32 @@ class ExcelVCTest(unittest.TestCase):
             self.assertIn("- row 2 col 2", result.stdout)
             self.assertIn("+ row 2 col 2", result.stdout)
 
+    def test_deleted_file_can_be_staged_and_committed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            file_path = cwd / "old.csv"
+            file_path.write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "old.csv"))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "track old"))
+
+            file_path.unlink()
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertIn("Changes not staged for commit:", result.stdout)
+            self.assertIn("deleted: old.csv", result.stdout)
+
+            self.assert_ok(self.run_cli(cwd, "add", "old.csv"))
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertIn("Changes to be committed:", result.stdout)
+            self.assertIn("deleted: old.csv", result.stdout)
+
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "remove old"))
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertIn("working tree clean", result.stdout)
+
     def test_reset_hard_restores_committed_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cwd = Path(tmp)
