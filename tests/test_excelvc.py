@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -136,6 +137,105 @@ class ExcelVCTest(unittest.TestCase):
             (cwd / "items.csv").write_text("sku,price\nM001,99\n", encoding="utf-8")
             self.assert_ok(self.run_cli(cwd, "reset", "--hard", commit_id, "--yes"))
             self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,10\n")
+
+    def test_local_git_like_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "config", "set", "user.name", "tester"))
+            result = self.run_cli(cwd, "config", "get", "user.name")
+            self.assert_ok(result)
+            self.assertIn("tester", result.stdout)
+
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "base"))
+            result = self.run_cli(cwd, "ls-files")
+            self.assert_ok(result)
+            self.assertIn("items.csv", result.stdout)
+
+            result = self.run_cli(cwd, "branch", "feature")
+            self.assert_ok(result)
+            self.assertIn("Created branch feature", result.stdout)
+            result = self.run_cli(cwd, "switch", "feature")
+            self.assert_ok(result)
+            self.assertIn("Switched to branch feature", result.stdout)
+            (cwd / "items.csv").write_text("sku,price\nM001,12\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "feature price"))
+
+            result = self.run_cli(cwd, "tag", "v-feature")
+            self.assert_ok(result)
+            self.assertIn("Created tag v-feature", result.stdout)
+            result = self.run_cli(cwd, "show", "v-feature")
+            self.assert_ok(result)
+            self.assertIn("feature price", result.stdout)
+            self.assertIn("items.csv", result.stdout)
+
+            result = self.run_cli(cwd, "grep", "12")
+            self.assert_ok(result)
+            self.assertIn("items.csv:row 2 col 2:12", result.stdout)
+
+            archive_path = cwd / "snapshot.zip"
+            result = self.run_cli(cwd, "archive", "HEAD", "--output", str(archive_path))
+            self.assert_ok(result)
+            with zipfile.ZipFile(archive_path) as archive:
+                self.assertEqual(archive.read("items.csv").decode("utf-8"), "sku,price\nM001,12\n")
+
+            self.assert_ok(self.run_cli(cwd, "switch", "main"))
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,10\n")
+            result = self.run_cli(cwd, "checkout", "feature")
+            self.assert_ok(result)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,12\n")
+
+            (cwd / "items.csv").write_text("sku,price\nM001,77\n", encoding="utf-8")
+            result = self.run_cli(cwd, "restore", "items.csv")
+            self.assert_ok(result)
+            self.assertEqual((cwd / "items.csv").read_text(encoding="utf-8"), "sku,price\nM001,12\n")
+
+            self.assert_ok(self.run_cli(cwd, "mv", "items.csv", "renamed.csv"))
+            self.assertTrue((cwd / "renamed.csv").exists())
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "rename file"))
+
+            result = self.run_cli(cwd, "rm", "renamed.csv")
+            self.assert_ok(result)
+            self.assertFalse((cwd / "renamed.csv").exists())
+            self.assert_ok(self.run_cli(cwd, "restore", "--staged", "renamed.csv"))
+
+            (cwd / "scratch.csv").write_text("tmp\n1\n", encoding="utf-8")
+            result = self.run_cli(cwd, "clean", "-n")
+            self.assert_ok(result)
+            self.assertIn("would remove: scratch.csv", result.stdout)
+            self.assertTrue((cwd / "scratch.csv").exists())
+            result = self.run_cli(cwd, "clean", "-f")
+            self.assert_ok(result)
+            self.assertFalse((cwd / "scratch.csv").exists())
+
+            self.assert_ok(self.run_cli(cwd, "tag", "-d", "v-feature"))
+            self.assert_ok(self.run_cli(cwd, "branch", "-d", "main"))
+
+    def test_reset_soft_and_mixed_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cwd = Path(tmp)
+            (cwd / "items.csv").write_text("sku,price\nM001,10\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "init"))
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v1"))
+            first = (cwd / ".excelvc" / "refs" / "heads" / "main").read_text(encoding="utf-8").strip()
+
+            (cwd / "items.csv").write_text("sku,price\nM001,12\n", encoding="utf-8")
+            self.assert_ok(self.run_cli(cwd, "add", "."))
+            self.assert_ok(self.run_cli(cwd, "commit", "-m", "v2"))
+
+            self.assert_ok(self.run_cli(cwd, "reset", "--soft", first))
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertIn("Changes to be committed:", result.stdout)
+
+            self.assert_ok(self.run_cli(cwd, "reset", "--mixed", first))
+            result = self.run_cli(cwd, "status")
+            self.assert_ok(result)
+            self.assertIn("Changes not staged for commit:", result.stdout)
 
     def test_xlsx_snapshot_records_formula(self) -> None:
         try:
